@@ -1,10 +1,50 @@
 ---
-description: 
-globs: 
+description: Rules for Shopify Hydrogen (React Router v7) focusing on 100/100 Lighthouse SEO/Performance. Enforces Capacitor Hybrid Mobile patterns using Konsta UI, Framer Motion gestures (drag/swipe), and useTransition for native-like iOS navigation.
+globs: **/*
 alwaysApply: true
 ---
 
-# React Router Import Rule for Hydrogen
+# Hydrogen Storefront & React Router v7 Core Rules
+
+## 1. Import Architecture
+- **Strict Rule:** Use `react-router` and `@react-router/*` packages.
+- **Forbidden:** Never use `@remix-run/*` or `react-router-dom`.
+- **Logic:** This project uses React Router v7 (Remix evolution). Adapt all documentation examples accordingly.
+
+## 2. Professional Engineering Standards
+- **Strict Typing:** Always use TypeScript. Mandatory use of types from `@storefrontapi.generated.d.ts`. Avoid `any` at all costs.
+- **Clean Code:** Follow the "Single Responsibility Principle". Keep loaders/actions slim; move complex logic to `@app/lib` or `@app/utils`.
+- **Documentation:** Every function/component must have JSDoc comments (`@param`, `@returns`).
+- **Animations:** Use `framer-motion` for layout transitions. Use `layoutId` for shared element transitions to mimic native app behavior.
+
+## 3. SEO, Performance & Core Web Vitals (100/100 Goal)
+- **Semantic HTML:** Use strict HTML5 (`<main>`, `<section>`, `<article>`, `<h1>-<h6>`). Use `<ul>/<li>` for lists and proper data attributes.
+- **Shopify Image Optimization:** - Mandatory use of Hydrogen's `<Image>` component.
+  - Required: `sizes` attribute for responsiveness.
+  - LCP Optimization: Use `fetchpriority="high"` and `loading="eager"` for above-the-fold images.
+  - Lazy Loading: Use `loading="lazy"` for all below-the-fold images.
+- **Metadata:** Every route must implement the `meta` function for unique Titles, Descriptions, and Canonical URLs.
+- **SSR & Streaming:** Use `Suspense` and `Await` for data-heavy sections to ensure 100% SEO indexing while maintaining fast TTFB.
+
+## 4. Hybrid Mobile (PWA & Capacitor) Strategy
+- **Mobile-First UI:** Use **Konsta UI** components for a true iOS/Android native look.
+- **Capacitor Compatibility:** - Avoid using browser-only globals (like `window` or `document`) outside of `useEffect` or `isBrowser` checks.
+  - Ensure the UI handles "Safe Areas" (Top notch and bottom home indicator) using Tailwind `safe-area` classes.
+- **Native UX:**
+  - Navigation: Use `<Link prefetch="intent">` for instant feel.
+  - Transitions: Use `useTransition` to prevent UI blocking during navigation.
+  - Touch Feedback: Ensure all buttons have active/pressed states suitable for touch (no hover-only logic).
+- **Offline & PWA:** Ensure Service Workers and manifest are optimized for "Add to Home Screen" and Capacitor splash screens.
+- **iOS-Specific UI/UX:**
+  - **Gestures & Navigation:** Implement "Swipe-to-back" gesture animations using `framer-motion` and `PresenceAware` components to mimic iOS navigation controller.
+  - **Action Sheets & Modals:** Use **Konsta UI** Action Sheets for any destructive actions or multi-choice menus to ensure they look identical to native iOS sheets.
+  - **Haptic Feedback:** Simulate native haptics on touch interactions (Long press, button clicks) using Capacitor's Haptics plugin when applicable.
+  - **Sheet Modals:** Use "Bottom Sheets" that can be dragged and dismissed with a downward swipe, maintaining 60fps performance.
+  - **Scroll Behavior:** Enable "Elastic Scrolling" (Rubber-banding) effects via CSS `(-webkit-overflow-scrolling: touch)` and ensure headers/footers use `backdrop-filter: blur()` for the translucent iOS effect.
+
+## 5. Viewport & Rendering Logic
+- **Lazy Sections:** Implement "Viewport-based rendering". Sections below the fold should be rendered using `Intersection Observer` patterns to keep TBT (Total Blocking Time) at 0, while ensuring the initial HTML is SSR-ready for SEO.
+
 
 ## Overview
 
