@@ -5,6 +5,8 @@ import {PaginatedResourceSection} from '~/components/PaginatedResourceSection';
 import {ProductItem} from '~/components/ProductItem';
 import type {CollectionItemFragment} from 'storefrontapi.generated';
 
+export const handle = {title: 'All Products'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: `Hydrogen | Products`}];
 };

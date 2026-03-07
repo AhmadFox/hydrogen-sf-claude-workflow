@@ -4,6 +4,8 @@ import type {CartQueryDataReturn} from '@shopify/hydrogen';
 import {CartForm} from '@shopify/hydrogen';
 import {CartMain} from '~/components/CartMain';
 
+export const handle = {title: 'Cart'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: `Hydrogen | Cart`}];
 };

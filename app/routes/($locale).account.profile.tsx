@@ -15,6 +15,8 @@ export type ActionResponse = {
   customer: CustomerFragment | null;
 };
 
+export const handle = {title: 'Profile'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: 'Profile'}];
 };

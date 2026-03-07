@@ -27,6 +27,8 @@ export type ActionResponse = {
   updatedAddress?: AddressFragment;
 };
 
+export const handle = {title: 'Addresses'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: 'Addresses'}];
 };

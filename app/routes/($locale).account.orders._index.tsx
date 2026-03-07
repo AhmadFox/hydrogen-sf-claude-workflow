@@ -29,6 +29,8 @@ type OrdersLoaderData = {
   filters: OrderFilterParams;
 };
 
+export const handle = {title: 'Orders'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: 'Orders'}];
 };

@@ -8,6 +8,8 @@ import {
 import type {Route} from './+types/account';
 import {CUSTOMER_DETAILS_QUERY} from '~/graphql/customer-account/CustomerDetailsQuery';
 
+export const handle = {title: 'Account'} as const;
+
 export function shouldRevalidate() {
   return true;
 }

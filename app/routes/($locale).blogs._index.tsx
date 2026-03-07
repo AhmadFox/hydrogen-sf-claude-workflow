@@ -6,6 +6,8 @@ import type {BlogsQuery} from 'storefrontapi.generated';
 
 type BlogNode = BlogsQuery['blogs']['nodes'][0];
 
+export const handle = {title: 'Blog'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: `Hydrogen | Blogs`}];
 };

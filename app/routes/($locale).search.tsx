@@ -13,6 +13,8 @@ import type {
   PredictiveSearchQuery,
 } from 'storefrontapi.generated';
 
+export const handle = {title: 'Search'} as const;
+
 export const meta: Route.MetaFunction = () => {
   return [{title: `Hydrogen | Search`}];
 };
