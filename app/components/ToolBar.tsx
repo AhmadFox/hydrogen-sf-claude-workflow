@@ -1,14 +1,8 @@
 import {useNavigate, useLocation} from 'react-router';
 import {useState, useEffect} from 'react';
-import {Tabbar} from 'konsta/react';
-import {
-  type Variants,
-  motion,
-  LayoutGroup,
-  useScroll,
-  useMotionValueEvent,
-} from 'framer-motion';
-import {useKonstaTheme} from '~/components/PageLayout';
+import {Tabbar, ToolbarPane} from 'konsta/react';
+import {type Variants, motion, LayoutGroup} from 'framer-motion';
+import {useKonstaTheme} from '~/context/KonstaTheme';
 
 // ─── Heroicons — Outline (inactive) ──────────────────────────────────────────
 import {
@@ -106,22 +100,25 @@ const toolbarVariants: Variants = {
   hidden: {y: '100%', transition: {ease: 'easeIn' as const, duration: 0.25}},
 };
 
-// ─── Single Tab Button ────────────────────────────────────────────────────────
+// ─── Single Tab Link ──────────────────────────────────────────────────────────
 
 /**
- * Unified tab button used for both iOS and Material themes.
+ * Custom tab button with a sliding pill indicator.
  *
- * Visual design:
- * - No background highlight — a single sliding underline indicator replaces it.
- * - Active icon: solid/filled. Inactive icon: outline with `strokeWidth={1}`.
- * - The sliding indicator uses Framer Motion `layoutId` so it smoothly animates
- *   from the previously-active tab to the newly-active tab.
+ * The pill is a `motion.span` with `layoutId="tab-pill"` that uses
+ * `absolute inset-0` inside a **fixed-size wrapper span** (`w-12 h-9`).
+ * This is critical: no `translateX(-50%)` centering is used, so Framer
+ * Motion's FLIP animation (which works by adding/removing a translateX offset)
+ * has nothing to fight against — the slide is perfectly smooth.
+ *
+ * Works identically on both iOS and Material themes since it bypasses
+ * Konsta's native active styling entirely.
  *
  * @param tab      - Tab definition
  * @param isActive - Whether this tab is the current route
  * @param onClick  - Navigation handler
  */
-function TabButton({
+function TabLink({
   tab,
   isActive,
   onClick,
@@ -136,49 +133,35 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-label={tab.label}
       aria-current={isActive ? 'page' : undefined}
-      className={[
-        'flex flex-1 flex-col items-center justify-center gap-0',
-        'transition-colors duration-200',
-        isActive ? 'text-primary' : 'text-black/80 dark:text-white/80',
-      ].join(' ')}
+      className="flex flex-1 flex-col items-center justify-center py-2.5 outline-none"
     >
-      {/* Icon */}
-      <Icon
-        className="size-5 shrink-0 stroke-[1.25]"
-        aria-hidden="true"
-        {...(!isActive && {strokeWidth: 1})}
-      />
-
       {/*
-       * Label wrapper — `relative` + `pb-[5px]` reserves the space below
-       * the text where the indicator will sit. The indicator uses
-       * `left-0 right-0` so its width always matches the label text width
-       * dynamically (e.g. "Home" is narrower than "Collections").
+       * Fixed-size icon wrapper — the pill fills this container with `inset-0`.
+       * Using fixed dimensions (not % or auto) means zero transform-based
+       * centering, so Framer Motion FLIP has no interference.
        */}
-      <span className="relative pb-1 -mt-1">
-        <span className="text-2xs font-medium tracking-wide">
-          {tab.label}
-        </span>
-
-        {/*
-         * Sliding indicator lives INSIDE the label span so its width equals
-         * the text width. `layoutId` makes Framer Motion FLIP-animate this
-         * element from the previous active tab's position/size to the new
-         * one. tween (easeInOut) is used instead of spring to guarantee a
-         * clean slide with zero overshoot or bounce.
-         */}
+      <span
+        className={[
+          'relative flex items-center justify-center w-12 h-11',
+          isActive
+            ? 'text-gray-900 dark:text-white'
+            : 'text-gray-600 dark:text-gray-500',
+        ].join(' ')}
+      >
         {isActive && (
           <motion.span
-            layoutId="toolbar-indicator"
-            className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-primary"
-            transition={{
-              type: 'tween',
-              duration: 0.28,
-              ease: [0.25, 0.46, 0.45, 0.94], // easeOutQuad — fast start, gentle finish
-            }}
+            layoutId="tab-pill"
+            className="absolute inset-0 rounded-2xl bg-white dark:bg-white/15 shadow-sm"
+            transition={{type: 'spring', stiffness: 500, damping: 40, mass: 0.8}}
           />
         )}
+        <Icon
+          className="relative z-10 size-6"
+          aria-hidden="true"
+          strokeWidth={isActive ? undefined : 1.5}
+        />
       </span>
     </button>
   );
@@ -197,14 +180,16 @@ function TabButton({
  *    Resets to visible on every navigation to a non-detail page.
  *
  * ## Active indicator:
- * A `2.5px` rounded bar sits at the bottom of the active tab and slides
- * between tabs using Framer Motion's `layoutId` shared-element transition
- * (spring physics: stiffness 500, damping 35).
+ * A `motion.span` with `layoutId="tab-pill"` lives inside each `TabLink`'s
+ * fixed-size icon wrapper and is only rendered when that tab is active.
+ * Framer Motion's FLIP animation slides it between tabs using spring physics.
+ * Fixed-size wrapper ensures no translateX centering — pure position FLIP,
+ * zero size delta, zero jump. Same visual result on iOS and Material.
  */
 export function ToolBar() {
   const navigate = useNavigate();
   const {pathname} = useLocation();
-  const {theme: _theme, setToolbarHidden} = useKonstaTheme();
+  const {setToolbarHidden} = useKonstaTheme();
 
   const [scrollHidden, setScrollHidden] = useState(false);
   const detailRoute = isDetailRoute(pathname);
@@ -221,46 +206,63 @@ export function ToolBar() {
     setToolbarHidden(isHidden);
   }, [isHidden, setToolbarHidden]);
 
-  const {scrollY} = useScroll();
-  useMotionValueEvent(scrollY, 'change', (latest) => {
+  // Use capture-phase scroll listener so we catch scroll events fired by
+  // Konsta's Page inner container (overflow-y: auto), not just window scroll.
+  useEffect(() => {
     if (detailRoute) return;
-    const previous = scrollY.getPrevious() ?? 0;
-    if (latest > previous && latest > 60) setScrollHidden(true);
-    else if (latest < previous) setScrollHidden(false);
-  });
+
+    let lastY = 0;
+
+    const onScroll = (e: Event) => {
+      const el = e.target as Element;
+      // el.scrollTop covers Konsta's inner Page div; window.scrollY is the
+      // fallback for pages that still scroll on the window.
+      const y = el.scrollTop > 0 ? el.scrollTop : window.scrollY;
+
+      if (y > lastY && y > 60) setScrollHidden(true);
+      else if (y < lastY) setScrollHidden(false);
+
+      lastY = y;
+    };
+
+    document.addEventListener('scroll', onScroll, {capture: true, passive: true});
+    return () =>
+      document.removeEventListener('scroll', onScroll, {capture: true});
+  }, [detailRoute]);
 
   return (
-      <motion.div
-      className="fixed bottom-0 left-0 right-0 z-50"
+    <motion.div
+      className="fixed bottom-0 left-0 right-0 z-30"
       initial="visible"
       variants={toolbarVariants}
       animate={isHidden ? 'hidden' : 'visible'}
       style={{paddingBottom: 'env(safe-area-inset-bottom, 0px)'}}
     >
       {/*
-       * LayoutGroup scopes the `layoutId` so the sliding indicator
-       * only competes with other elements inside this toolbar.
+       * LayoutGroup scopes the `layoutId="tab-pill"` so it doesn't conflict
+       * with any other layoutId in the page. Framer Motion's FLIP:
+       * measures old pill position → mounts new pill at new position →
+       * applies inverse translateX → spring-animates to 0. Pure position
+       * change (no size delta) = perfectly smooth slide, zero jump.
        */}
       <LayoutGroup id="toolbar">
-        <Tabbar className='pt-2'>
-          {TABS.map((tab) => {
-            const isActive = tab.exact
-              ? pathname === tab.path
-              : pathname.startsWith(tab.path);
+        <Tabbar>
+          <ToolbarPane>
+            {TABS.map((tab) => {
+              const isActive = tab.exact
+                ? pathname === tab.path
+                : pathname.startsWith(tab.path);
 
-            const handleClick = () => {
-              void navigate(tab.path);
-            };
-
-            return (
-              <TabButton
-                key={tab.id}
-                tab={tab}
-                isActive={isActive}
-                onClick={handleClick}
-              />
-            );
-          })}
+              return (
+                <TabLink
+                  key={tab.id}
+                  tab={tab}
+                  isActive={isActive}
+                  onClick={() => void navigate(tab.path)}
+                />
+              );
+            })}
+          </ToolbarPane>
         </Tabbar>
       </LayoutGroup>
     </motion.div>

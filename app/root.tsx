@@ -115,6 +115,30 @@ async function loadCriticalData({context}: Route.LoaderArgs) {
 }
 
 /**
+ * Customer Account API query for the menu panel header.
+ * NOTE: This targets the Customer Account API (OAuth), NOT the Storefront API.
+ * Field names differ from the Storefront API:  emailAddress / phoneNumber are objects.
+ */
+const CUSTOMER_MENU_QUERY = `
+  query CustomerMenu {
+    customer {
+      firstName
+      lastName
+      emailAddress {
+        emailAddress
+      }
+      phoneNumber {
+        phoneNumber
+      }
+      defaultAddress {
+        city
+        country
+      }
+    }
+  }
+`;
+
+/**
  * Load data for rendering content below the fold. This data is deferred and will be
  * fetched after the initial page load. If it's unavailable, the page should still 200.
  * Make sure to not throw any errors here, as it will cause the page to 500.
@@ -135,10 +159,31 @@ function loadDeferredData({context}: Route.LoaderArgs) {
       console.error(error);
       return null;
     });
+
+  // Defer customer profile data for the menu panel header.
+  // Resolves to null when the customer is not logged in or when the query fails.
+  const customer = customerAccount
+    .isLoggedIn()
+    .then(async (isLoggedIn) => {
+      if (!isLoggedIn) return null;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const {data} = await customerAccount.query<{customer: any}>(
+          CUSTOMER_MENU_QUERY,
+        );
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+        return data?.customer ?? null;
+      } catch {
+        return null;
+      }
+    })
+    .catch(() => null);
+
   return {
     cart: cart.get(),
     isLoggedIn: customerAccount.isLoggedIn(),
     footer,
+    customer,
   };
 }
 

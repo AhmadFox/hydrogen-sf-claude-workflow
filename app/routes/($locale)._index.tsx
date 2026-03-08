@@ -7,63 +7,99 @@ import type {
   RecommendedProductsQuery,
 } from 'storefrontapi.generated';
 import {ProductItem} from '~/components/ProductItem';
-import { Block } from 'konsta/react';
+import {Page, Navbar} from 'konsta/react';
+import {Bars2Icon, MagnifyingGlassIcon} from '@heroicons/react/24/outline';
+import {useAside} from '~/components/Aside';
 
 export const meta: Route.MetaFunction = () => {
   return [{title: 'Hydrogen | Home'}];
 };
 
 export async function loader(args: Route.LoaderArgs) {
-  // Start fetching non-critical data without blocking time to first byte
   const deferredData = loadDeferredData(args);
-
-  // Await the critical data required to render initial state of the page
   const criticalData = await loadCriticalData(args);
-
   return {...deferredData, ...criticalData};
 }
 
 /**
- * Load data necessary for rendering content above the fold. This is the critical data
- * needed to render the page. If it's unavailable, the whole page should 400 or 500 error.
+ * Critical data — blocks initial render.
+ * Fetches the featured collection and shop brand logo in parallel.
  */
 async function loadCriticalData({context}: Route.LoaderArgs) {
-  const [{collections}] = await Promise.all([
+  const [{collections}, {shop}] = await Promise.all([
     context.storefront.query(FEATURED_COLLECTION_QUERY),
-    // Add other queries here, so that they are loaded in parallel
+    context.storefront.query(SHOP_QUERY),
   ]);
 
   return {
     featuredCollection: collections.nodes[0],
+    shop,
   };
 }
 
 /**
- * Load data for rendering content below the fold. This data is deferred and will be
- * fetched after the initial page load. If it's unavailable, the page should still 200.
- * Make sure to not throw any errors here, as it will cause the page to 500.
+ * Deferred data — streamed after initial render.
  */
 function loadDeferredData({context}: Route.LoaderArgs) {
   const recommendedProducts = context.storefront
     .query(RECOMMENDED_PRODUCTS_QUERY)
     .catch((error: Error) => {
-      // Log query errors, but don't throw them so the page can still render
       console.error(error);
       return null;
     });
 
-  return {
-    recommendedProducts,
-  };
+  return {recommendedProducts};
 }
 
+/**
+ * Home page with a Konsta Navbar showing the store logo/name as the title,
+ * a menu (Bars2) button on the left, and a search button on the right.
+ */
 export default function Homepage() {
-  const data = useLoaderData<typeof loader>();
+  const {featuredCollection, recommendedProducts, shop} =
+    useLoaderData<typeof loader>();
+  const {open} = useAside();
+
+  const logoTitle = shop.brand?.logo?.image ? (
+    <Image
+      data={shop.brand.logo.image}
+      className="h-8 w-auto object-contain"
+      sizes="200px"
+      alt={shop.name}
+      fetchPriority="high"
+      loading="eager"
+    />
+  ) : (
+    <span className="font-semibold">{shop.name}</span>
+  );
+
   return (
-    <div className="home">
-      <FeaturedCollection collection={data.featuredCollection} />
-      <RecommendedProducts products={data.recommendedProducts} />
-    </div>
+    <Page>
+      <Navbar
+        title={logoTitle}
+        centerTitle
+        left={
+          <button
+            className="flex items-center justify-center ios:size-11"
+            onClick={() => open('mobile')}
+            aria-label="Open menu"
+          >
+            <Bars2Icon className="size-6" />
+          </button>
+        }
+        right={
+          <button
+            className="flex items-center justify-center ios:size-11"
+            onClick={() => open('search')}
+            aria-label="Search"
+          >
+            <MagnifyingGlassIcon className="size-6" />
+          </button>
+        }
+      />
+      <FeaturedCollection collection={featuredCollection} />
+      <RecommendedProducts products={recommendedProducts} />
+    </Page>
   );
 }
 
@@ -114,6 +150,27 @@ function RecommendedProducts({
     </div>
   );
 }
+
+// ─── GraphQL Queries ──────────────────────────────────────────────────────────
+
+const SHOP_QUERY = `#graphql
+  query HomeShop($country: CountryCode, $language: LanguageCode)
+    @inContext(country: $country, language: $language) {
+    shop {
+      name
+      brand {
+        logo {
+          image {
+            url
+            altText
+            width
+            height
+          }
+        }
+      }
+    }
+  }
+` as const;
 
 const FEATURED_COLLECTION_QUERY = `#graphql
   fragment FeaturedCollection on Collection {

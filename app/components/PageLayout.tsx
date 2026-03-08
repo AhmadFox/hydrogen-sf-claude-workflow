@@ -1,66 +1,41 @@
-import {Await, Link} from 'react-router';
+import {Await, Link, useFetcher, useNavigate} from 'react-router';
+import {Suspense, useState, useEffect, useCallback} from 'react';
 import {
-  Suspense,
-  useId,
-  useState,
-  useEffect,
-  useCallback,
-  createContext,
-  useContext,
-} from 'react';
+  KonstaThemeContext,
+  useKonstaTheme,
+  type KonstaTheme,
+} from '~/context/KonstaTheme';
 import type {
   CartApiQueryFragment,
   FooterQuery,
   HeaderQuery,
 } from 'storefrontapi.generated';
-import {KonstaProvider, App} from 'konsta/react';
-import {Aside} from '~/components/Aside';
-import {Footer} from '~/components/Footer';
-import {Header, HeaderMenu} from '~/components/Header';
-import {CartMain} from '~/components/CartMain';
+import {Image, Money} from '@shopify/hydrogen';
+import {KonstaProvider, App, Panel, Page, Navbar, Searchbar, BlockTitle} from 'konsta/react';
 import {
-  SEARCH_ENDPOINT,
-  SearchFormPredictive,
-} from '~/components/SearchFormPredictive';
+  XMarkIcon,
+  ChevronLeftIcon,
+  MagnifyingGlassIcon,
+  UserCircleIcon,
+  PhoneIcon,
+  EnvelopeIcon,
+  MapPinIcon,
+  ArrowRightOnRectangleIcon,
+  ChevronRightIcon,
+} from '@heroicons/react/24/outline';
+import {Aside, useAside} from '~/components/Aside';
+import {Footer} from '~/components/Footer';
+import {HeaderMenu} from '~/components/Header';
+import {CartMain} from '~/components/CartMain';
+import {SEARCH_ENDPOINT} from '~/components/SearchFormPredictive';
 import {SearchResultsPredictive} from '~/components/SearchResultsPredictive';
+import type {PredictiveSearchReturn} from '~/lib/search';
 import {ToolBar} from '~/components/ToolBar';
 import {CartFlouid} from '~/components/CartFlouid';
+import {ToolbarFloating} from '~/components/ToolbarFloating';
 
-// ─── Konsta Theme Types ───────────────────────────────────────────────────────
-
-type KonstaTheme = 'ios' | 'material';
-
-interface KonstaThemeContextValue {
-  /** Active Konsta UI theme — 'ios' on Apple devices, 'material' on Android/Desktop */
-  theme: KonstaTheme;
-  /** Whether dark mode is currently active */
-  dark: boolean;
-  /** Toggle dark/light mode manually */
-  toggleDark: () => void;
-  /** Set dark mode explicitly */
-  setDark: (value: boolean) => void;
-  /** Whether the ToolBar is currently hidden (slid off-screen) */
-  toolbarHidden: boolean;
-  /** Called by ToolBar to broadcast its visibility state to sibling components */
-  setToolbarHidden: (hidden: boolean) => void;
-}
-
-// ─── Konsta Theme Context ─────────────────────────────────────────────────────
-
-const KonstaThemeContext = createContext<KonstaThemeContextValue>({
-  theme: 'material',
-  dark: false,
-  toggleDark: () => {},
-  setDark: () => {},
-  toolbarHidden: false,
-  setToolbarHidden: () => {},
-});
-
-/**
- * Hook to access the active Konsta theme and dark mode state from any child component.
- * @returns `{ theme, dark, toggleDark, setDark }`
- */
-export const useKonstaTheme = () => useContext(KonstaThemeContext);
+// KonstaTheme types, context and useKonstaTheme hook live in ~/context/KonstaTheme.tsx
+// to avoid a circular import with ToolBar / CartFlouid which also consume the hook.
 
 // ─── Platform & Dark Mode Detection (Client-Only) ────────────────────────────
 
@@ -83,6 +58,17 @@ function detectDarkMode(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+// ─── Customer Menu Data Type ──────────────────────────────────────────────────
+
+/** Basic customer profile fields used in the mobile menu panel header. */
+export interface CustomerMenuData {
+  firstName?: string | null;
+  lastName?: string | null;
+  emailAddress?: {emailAddress: string} | null;
+  phoneNumber?: {phoneNumber: string} | null;
+  defaultAddress?: {city?: string | null; country?: string | null} | null;
+}
+
 // ─── PageLayout Props ─────────────────────────────────────────────────────────
 
 interface PageLayoutProps {
@@ -92,6 +78,8 @@ interface PageLayoutProps {
   isLoggedIn: Promise<boolean>;
   publicStoreDomain: string;
   children?: React.ReactNode;
+  /** Deferred customer profile data for the menu panel header (null when not logged in). */
+  customer?: Promise<CustomerMenuData | null>;
 }
 
 // ─── PageLayout Component ─────────────────────────────────────────────────────
@@ -109,6 +97,7 @@ interface PageLayoutProps {
 export function PageLayout({
   cart,
   children = null,
+  customer,
   footer,
   header,
   isLoggedIn,
@@ -156,15 +145,9 @@ export function PageLayout({
             <MobileMenuAside
               header={header}
               publicStoreDomain={publicStoreDomain}
+              isLoggedIn={isLoggedIn}
+              customer={customer}
             />
-            {header && (
-              <Header
-                header={header}
-                cart={cart}
-                isLoggedIn={isLoggedIn}
-                publicStoreDomain={publicStoreDomain}
-              />
-            )}
             {/* pb-20 prevents page content from being hidden behind the fixed ToolBar */}
             <main className="pb-20">{children}</main>
             <Footer
@@ -174,6 +157,7 @@ export function PageLayout({
             />
             <ToolBar />
             <CartFlouid cart={cart} />
+            <ToolbarFloating cart={cart} />
           </Aside.Provider>
         </App>
       </KonstaProvider>
@@ -200,113 +184,346 @@ function CartAside({cart}: {cart: PageLayoutProps['cart']}) {
 }
 
 /**
- * Slide-in predictive search sidebar.
+ * Slide-in predictive search panel using Konsta Searchbar.
+ * Shows live product results as the user types, with a "View all" link to the full results page.
  */
 function SearchAside() {
-  const queriesDatalistId = useId();
+  const {type: activeType, close} = useAside();
+  const expanded = activeType === 'search';
+  const fetcher = useFetcher<PredictiveSearchReturn>({key: 'search'});
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+
+  // Reset query when the panel closes so it's fresh on next open.
+  useEffect(() => {
+    if (!expanded) setQuery('');
+  }, [expanded]);
+
+  /** Submit a new predictive search query via the shared 'search' fetcher key. */
+  function handleInput(e: React.FormEvent<HTMLInputElement>) {
+    const val = (e.target as HTMLInputElement).value;
+    setQuery(val);
+    void fetcher.submit(
+      {q: val || '', limit: 5, predictive: true},
+      {method: 'GET', action: SEARCH_ENDPOINT},
+    );
+  }
+
+  /** Clear query and reset results. */
+  function handleClear() {
+    setQuery('');
+    void fetcher.submit(
+      {q: '', limit: 5, predictive: true},
+      {method: 'GET', action: SEARCH_ENDPOINT},
+    );
+  }
+
+  /** Navigate to the full search results page. */
+  function goToSearch() {
+    void navigate(
+      `${SEARCH_ENDPOINT}${query ? `?q=${encodeURIComponent(query)}` : ''}`,
+    );
+    close();
+  }
+
   return (
-    <Aside type="search" heading="SEARCH">
-      <div className="predictive-search">
-        <br />
-        <SearchFormPredictive>
-          {({fetchResults, goToSearch, inputRef}) => (
-            <>
-              <input
-                name="q"
-                onChange={fetchResults}
-                onFocus={fetchResults}
-                placeholder="Search"
-                ref={inputRef}
-                type="search"
-                list={queriesDatalistId}
-              />
-              &nbsp;
-              <button onClick={goToSearch}>Search</button>
-            </>
-          )}
-        </SearchFormPredictive>
+    <Panel
+      side="right"
+      opened={expanded}
+      onBackdropClick={close}
+      className="w-full! rounded-none!"
+    >
+      <Page>
+        <Navbar
+          title="Search"
+          left={
+            <button
+              className="flex items-center justify-center p-1"
+              onClick={close}
+              aria-label="Close search"
+            >
+              <ChevronLeftIcon className="size-6" />
+            </button>
+          }
+          subnavbar={
+            <Searchbar
+              value={query}
+              onInput={handleInput}
+              onClear={handleClear}
+              placeholder="Search"
+            />
+          }
+        />
 
         <SearchResultsPredictive>
           {({items, total, term, state, closeSearch}) => {
-            const {articles, collections, pages, products, queries} = items;
+            const {products} = items;
 
-            if (state === 'loading' && term.current) {
-              return <div>Loading...</div>;
+            if (!term.current) {
+              return (
+                <div className="flex flex-col items-center justify-center pt-24 gap-3 text-gray-400">
+                  <MagnifyingGlassIcon className="size-14 opacity-25" />
+                  <p className="text-base">Search for products, collections &amp; more</p>
+                </div>
+              );
+            }
+
+            if (state === 'loading') {
+              return (
+                <div className="flex items-center justify-center pt-24 text-gray-400">
+                  <p>Searching…</p>
+                </div>
+              );
             }
 
             if (!total) {
-              return <SearchResultsPredictive.Empty term={term} />;
+              return (
+                <div className="flex flex-col items-center justify-center pt-24 gap-2 text-gray-400">
+                  <MagnifyingGlassIcon className="size-12 opacity-25" />
+                  <p className="text-base font-medium">No results</p>
+                  <p className="text-sm">Nothing found for &ldquo;{term.current}&rdquo;</p>
+                </div>
+              );
             }
 
             return (
-              <>
-                <SearchResultsPredictive.Queries
-                  queries={queries}
-                  queriesDatalistId={queriesDatalistId}
-                />
-                <SearchResultsPredictive.Products
-                  products={products}
-                  closeSearch={closeSearch}
-                  term={term}
-                />
-                <SearchResultsPredictive.Collections
-                  collections={collections}
-                  closeSearch={closeSearch}
-                  term={term}
-                />
-                <SearchResultsPredictive.Pages
-                  pages={pages}
-                  closeSearch={closeSearch}
-                  term={term}
-                />
-                <SearchResultsPredictive.Articles
-                  articles={articles}
-                  closeSearch={closeSearch}
-                  term={term}
-                />
-                {term.current && total ? (
-                  <Link
-                    onClick={closeSearch}
-                    to={`${SEARCH_ENDPOINT}?q=${term.current}`}
-                  >
-                    <p>
-                      View all results for <q>{term.current}</q>
-                      &nbsp; →
-                    </p>
-                  </Link>
-                ) : null}
-              </>
+              <div>
+                {products.length > 0 && (
+                  <>
+                    <BlockTitle>Products</BlockTitle>
+                    <div className="divide-y divide-gray-100 dark:divide-gray-800">
+                      {products.map((product) => {
+                        const productUrl = `/products/${product.handle}`;
+                        const price =
+                          product?.selectedOrFirstAvailableVariant?.price;
+                        const image =
+                          product?.selectedOrFirstAvailableVariant?.image;
+                        return (
+                          <Link
+                            key={product.id}
+                            to={productUrl}
+                            onClick={closeSearch}
+                            className="flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-900 active:bg-gray-100 dark:active:bg-gray-800 transition-colors"
+                          >
+                            {image ? (
+                              <Image
+                                alt={image.altText ?? product.title}
+                                src={image.url}
+                                width={56}
+                                height={56}
+                                className="size-14 rounded-xl object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="size-14 rounded-xl bg-gray-100 dark:bg-gray-800 shrink-0" />
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="font-medium text-sm truncate">
+                                {product.title}
+                              </p>
+                              {price && (
+                                <p className="text-primary text-sm mt-0.5 font-medium">
+                                  <Money data={price} />
+                                </p>
+                              )}
+                            </div>
+                            <ChevronRightIcon className="size-4 text-gray-400 shrink-0" />
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {query && total > 0 && (
+                  <div className="px-4 pt-4">
+                    <button
+                      onClick={goToSearch}
+                      className="w-full text-center text-primary py-2 text-sm font-medium"
+                    >
+                      View all results for &ldquo;{query}&rdquo; →
+                    </button>
+                  </div>
+                )}
+              </div>
             );
           }}
         </SearchResultsPredictive>
-      </div>
-    </Aside>
+      </Page>
+    </Panel>
   );
 }
 
 /**
- * Slide-in mobile navigation menu.
+ * Slide-in mobile navigation panel with a personalised header.
+ *
+ * - **Logged-in**: shows avatar initials, full name, contact info and location.
+ *   Tapping the header navigates to the account profile page.
+ * - **Guest**: shows a bold "Welcome Guest!" greeting with a login/register CTA.
+ *
+ * Below the header the standard `HeaderMenu` navigation links are rendered.
+ *
  * @param header - Header data containing the navigation menu
  * @param publicStoreDomain - The store's public domain for URL stripping
+ * @param isLoggedIn - Deferred boolean promise from the root loader
+ * @param customer - Deferred customer profile promise from the root loader
  */
 function MobileMenuAside({
+  customer,
   header,
+  isLoggedIn,
   publicStoreDomain,
 }: {
   header: PageLayoutProps['header'];
   publicStoreDomain: PageLayoutProps['publicStoreDomain'];
+  isLoggedIn: PageLayoutProps['isLoggedIn'];
+  customer: PageLayoutProps['customer'];
 }) {
+  const {type: activeType, close} = useAside();
+  const expanded = activeType === 'mobile';
+
   return (
-    header.menu &&
-    header.shop.primaryDomain?.url && (
-      <Aside type="mobile" heading="MENU">
-        <HeaderMenu
-          menu={header.menu}
-          viewport="mobile"
-          primaryDomainUrl={header.shop.primaryDomain.url}
-          publicStoreDomain={publicStoreDomain}
-        />
-      </Aside>
-    )
+    <Panel
+      side="left"
+      opened={expanded}
+      onBackdropClick={close}
+      className="w-80! max-w-[90vw]! rounded-none!"
+    >
+      <Page>
+        {/* ── Personalised header ─────────────────────────────────── */}
+        <div className="relative bg-(--k-color-primary) text-white px-5 pt-12 pb-7">
+          {/* Close button */}
+          <button
+            onClick={close}
+            className="absolute top-3 right-3 flex items-center justify-center p-2 rounded-full bg-white/10 active:bg-white/20 transition-colors"
+            aria-label="Close menu"
+          >
+            <XMarkIcon className="size-5" />
+          </button>
+
+          <Suspense fallback={<GuestMenuHeader />}>
+            <Await resolve={isLoggedIn}>
+              {(loggedIn) =>
+                loggedIn && customer ? (
+                  <Suspense fallback={<GuestMenuHeader />}>
+                    <Await resolve={customer}>
+                      {(cust) =>
+                        cust ? (
+                          <LoggedInMenuHeader customer={cust} />
+                        ) : (
+                          <GuestMenuHeader />
+                        )
+                      }
+                    </Await>
+                  </Suspense>
+                ) : (
+                  <GuestMenuHeader />
+                )
+              }
+            </Await>
+          </Suspense>
+        </div>
+
+        {/* ── Navigation links ────────────────────────────────────── */}
+        {header.menu && header.shop.primaryDomain?.url && (
+          <HeaderMenu
+            menu={header.menu}
+            viewport="mobile"
+            primaryDomainUrl={header.shop.primaryDomain.url}
+            publicStoreDomain={publicStoreDomain}
+          />
+        )}
+      </Page>
+    </Panel>
+  );
+}
+
+/**
+ * Menu header shown when the customer is authenticated.
+ * Displays avatar initials, full name, contact info and location.
+ * The entire block links to the account profile page.
+ *
+ * @param customer - Resolved customer profile data
+ */
+function LoggedInMenuHeader({customer}: {customer: CustomerMenuData}) {
+  const fullName = [customer.firstName, customer.lastName]
+    .filter(Boolean)
+    .join(' ');
+  const initials = [customer.firstName?.[0], customer.lastName?.[0]]
+    .filter(Boolean)
+    .join('')
+    .toUpperCase();
+  const contact =
+    customer.phoneNumber?.phoneNumber ||
+    customer.emailAddress?.emailAddress;
+  const isPhone = Boolean(customer.phoneNumber?.phoneNumber);
+  const location = [
+    customer.defaultAddress?.city,
+    customer.defaultAddress?.country,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  return (
+    <Link to="/account" className="block">
+      {/* Avatar circle */}
+      <div className="size-16 rounded-full bg-white/25 flex items-center justify-center mb-3">
+        {initials ? (
+          <span className="text-xl font-bold">{initials}</span>
+        ) : (
+          <UserCircleIcon className="size-9" />
+        )}
+      </div>
+
+      {fullName && (
+        <p className="text-lg font-bold leading-tight">{fullName}</p>
+      )}
+
+      {contact && (
+        <div className="flex items-center gap-1.5 mt-1.5 opacity-85">
+          {isPhone ? (
+            <PhoneIcon className="size-3.5 shrink-0" />
+          ) : (
+            <EnvelopeIcon className="size-3.5 shrink-0" />
+          )}
+          <span className="text-xs">{contact}</span>
+        </div>
+      )}
+
+      {location && (
+        <div className="flex items-center gap-1.5 mt-1 opacity-85">
+          <MapPinIcon className="size-3.5 shrink-0" />
+          <span className="text-xs">{location}</span>
+        </div>
+      )}
+    </Link>
+  );
+}
+
+/**
+ * Menu header shown when the visitor is not logged in.
+ * Renders a bold greeting, a login / create-account CTA and a brief sub-text.
+ */
+function GuestMenuHeader() {
+  return (
+    <div>
+      {/* Generic user avatar placeholder */}
+      <div className="size-16 rounded-full bg-white/25 flex items-center justify-center mb-3">
+        <UserCircleIcon className="size-9" />
+      </div>
+
+      <p className="text-2xl font-extrabold leading-tight">Welcome Guest!</p>
+
+      <Link
+        to="/account/login"
+        className="inline-flex items-center gap-2 mt-3 text-white font-semibold text-sm"
+      >
+        <ArrowRightOnRectangleIcon className="size-4 shrink-0" />
+        Log in or Create Account
+      </Link>
+
+      <p className="text-xs opacity-70 mt-1">
+        To get best offers &amp; track your orders
+      </p>
+    </div>
   );
 }
